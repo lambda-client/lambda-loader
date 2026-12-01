@@ -3,6 +3,7 @@ package com.lambda.loader
 import com.lambda.loader.config.ConfigManager
 import com.lambda.loader.config.ReleaseMode
 import net.fabricmc.loader.api.FabricLoader
+import net.fabricmc.loader.api.Version
 import java.net.URI
 import java.net.URL
 
@@ -53,6 +54,10 @@ class LoaderVersionController(
         }
     }
 
+    private fun isNewerVersion(latestVersion: String, currentVersion: String) =
+        runCatching { Version.parse(latestVersion) > Version.parse(currentVersion) }
+            .getOrDefault(latestVersion != currentVersion)
+
     /**
      * Check if an update is available by comparing the current version with the latest available.
      * Returns the latest version if an update is available, otherwise null.
@@ -81,7 +86,7 @@ class LoaderVersionController(
                 return latestVersion
             }
 
-            if (currentVersion != latestVersion) {
+            if (isNewerVersion(latestVersion, currentVersion)) {
                 logger.info("Loader update available: $currentVersion -> $latestVersion")
                 return latestVersion
             } else {

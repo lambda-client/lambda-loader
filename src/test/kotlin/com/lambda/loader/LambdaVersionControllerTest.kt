@@ -2,9 +2,9 @@ package com.lambda.loader
 
 import com.lambda.loader.config.ConfigManager
 import com.lambda.loader.config.ReleaseMode
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import java.net.URI
 import javax.xml.parsers.DocumentBuilderFactory

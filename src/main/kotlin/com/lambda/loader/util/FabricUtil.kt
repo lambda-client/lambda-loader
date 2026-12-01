@@ -3,8 +3,6 @@ package com.lambda.loader.util
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.lambda.loader.config.ConfigManager
-import com.lambda.loader.util.FabricUtil.loadMetadataFromJar
-import com.lambda.loader.util.FabricUtil.readFabricModJson
 import net.fabricmc.loader.impl.FabricLoaderImpl
 import net.fabricmc.loader.impl.launch.FabricLauncherBase
 import net.fabricmc.loader.impl.lib.classtweaker.impl.ClassTweakerImpl
@@ -14,10 +12,8 @@ import net.fabricmc.loader.impl.metadata.LoaderModMetadata
 import net.fabricmc.loader.impl.metadata.VersionOverrides
 import java.io.File
 import java.io.InputStreamReader
-import java.nio.file.FileSystems
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
+import java.nio.channels.FileChannel
+import java.nio.file.*
 import java.util.logging.Logger
 import java.util.zip.ZipFile
 import kotlin.io.path.copyTo
@@ -27,6 +23,11 @@ import kotlin.io.path.walk
 
 object FabricUtil {
     private val logger: Logger = Logger.getLogger("Lambda-Loader")
+
+    private const val NESTED_JAR_LOCK_NAME = ".lock"
+    private const val UNLOCKED_DIR_GRACE_MILLIS = 60_000L
+    private val nestedJarRoot: Path = Path.of(System.getProperty("java.io.tmpdir"), "lambda-loader-nested")
+    private var nestedJarDirLock: FileChannel? = null
 
     fun injectAccessWidener(resourcePath: String, namespace: String = "intermediary") {
         try {
@@ -54,20 +55,14 @@ object FabricUtil {
     /**
      * Loads nested JARs from META-INF/jars/ directory and adds them to classpath
      * Fabric Loader stores bundled dependencies in this directory for jar-in-jar functionality
-     * Extracts nested JARs to a consistent temp directory that's cleared on each run
+     * Extracts nested JARs to a temp directory owned by this game instance,
+     * directories left behind by instances that are no longer running are removed
      */
     fun loadNestedJars(jarFile: File): List<Path> {
         val nestedJarPaths = mutableListOf<Path>()
 
         try {
-            val tempDir = Path.of(System.getProperty("java.io.tmpdir"), "lambda-loader-nested")
-
-            if (Files.exists(tempDir)) {
-                Files.walk(tempDir)
-                    .sorted(Comparator.reverseOrder())
-                    .forEach { Files.deleteIfExists(it) }
-            }
-            Files.createDirectories(tempDir)
+            val tempDir = createNestedJarDir()
 
             if (ConfigManager.config.debug) logger.info("Created temp directory for nested JARs: $tempDir")
 
@@ -102,6 +97,48 @@ object FabricUtil {
         }
 
         return nestedJarPaths
+    }
+
+    private fun createNestedJarDir(): Path {
+        Files.createDirectories(nestedJarRoot)
+        deleteUnusedNestedJarDirs()
+
+        val dir = Files.createTempDirectory(nestedJarRoot, "instance-")
+        val channel = FileChannel.open(
+            dir.resolve(NESTED_JAR_LOCK_NAME),
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE
+        )
+        channel.lock()
+        nestedJarDirLock = channel
+
+        return dir
+    }
+
+    private fun deleteUnusedNestedJarDirs() {
+        Files.list(nestedJarRoot).use { entries ->
+            entries.forEach { entry ->
+                runCatching {
+                    if (!Files.isDirectory(entry)) Files.deleteIfExists(entry)
+                    else if (!isNestedJarDirInUse(entry)) entry.toFile().deleteRecursively()
+                }
+            }
+        }
+    }
+
+    private fun isNestedJarDirInUse(dir: Path): Boolean {
+        val lockFile = dir.resolve(NESTED_JAR_LOCK_NAME)
+
+        if (!Files.exists(lockFile)) {
+            val age = System.currentTimeMillis() - Files.getLastModifiedTime(dir).toMillis()
+            return age < UNLOCKED_DIR_GRACE_MILLIS
+        }
+
+        return FileChannel.open(lockFile, StandardOpenOption.WRITE).use { channel ->
+            val lock = channel.tryLock()
+            lock?.release()
+            lock == null
+        }
     }
 
     /**
